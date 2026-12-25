@@ -10,7 +10,7 @@ The app starts in English. Russian and Persian can be chosen in the first window
 
 ## Install
 
-1. Download `ZeroLeakVPN_<version>.zip` from the Releases page of this repository and extract it completely (Extract All).
+1. Download `ZeroLeakVPN_<version>.zip` from the [Releases page](https://github.com/ObjectiveAlpha/ZeroLeak-VPN/releases/latest) and extract it completely (Extract All).
 2. Run `Install.bat`. To use the app without installing it, open `ZeroLeakVPN.exe`.
 3. In the window about the VPN core, press "Download and install". The app gets the core from GitHub and the network driver from wintun.net, so it needs internet access.
 4. Add the link or file of your server.
