@@ -1,0 +1,23 @@
+# Private data of the person who runs the app: servers, settings, logs, backups
+ZeroLeak_Data/
+ZeroLeak_Core/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv*/
+venv/
+
+# Builds
+build/
+dist/
+release/
+*.exe
+*.dll
+*.zip
+
+# Editors and Windows
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini

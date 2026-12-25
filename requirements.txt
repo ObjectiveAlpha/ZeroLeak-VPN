@@ -1,0 +1,7 @@
+# The window (Microsoft Edge WebView2). The version is fixed because the UI bridge depends on it.
+pywebview==5.4
+# Icon next to the clock
+pystray==0.19.5
+Pillow>=10
+# Processes, ports and network adapters
+psutil>=5.9,<8

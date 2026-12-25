@@ -1,0 +1,33 @@
+name: Something does not work
+description: A problem with the app
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Do not post server links, passwords or your real address.
+        For a leak or another security problem, use "Report a vulnerability" on the Security page.
+  - type: input
+    id: version
+    attributes:
+      label: Version of ZeroLeak
+      description: At the bottom left of the window
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Version of Windows
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do, and what happened?
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: Error message
+      description: The text the app shows. The exported log can contain addresses of servers and websites, so read it before you attach it.

@@ -1,0 +1,45 @@
+# Publishes a version: change __version__ in zeroleak/__init__.py, describe it in CHANGELOG.md, then
+#   git tag v1.0.1 && git push origin main v1.0.1
+# Every installed ZeroLeak finds the release and installs it by itself.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install the build tools
+        run: python -m pip install -r requirements-build.txt
+      - name: Compare the tag with the program
+        run: python -m tools.release check "$TAG"
+      - name: Download the VPN cores
+        run: python -m tools.release cores
+      - name: Test
+        run: python -m unittest discover -s tests -t .
+      - name: Build
+        run: python build_exe.py --no-open
+      - name: Publish
+        run: |
+          python -m tools.release notes notes.md
+          gh release create "$TAG" release/*.zip --title "ZeroLeak VPN ${TAG#v}" --notes-file notes.md
+          # The app reads this copy when the API of GitHub has no answer for it.
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=40" > releases.json
+          gh release upload "$TAG" releases.json
