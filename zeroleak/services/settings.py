@@ -25,6 +25,7 @@ CHOICES = {
     "smart_goal": ("balanced", "ping", "speed"),
     "keep_awake": ("off", "connected", "always"),
     "close_action": ("ask", "close", "tray", "locked"),
+    "app_mode": ("vpn", "dns"),
     "font": ("mix", "vazirmatn", "kalameh", "yekanbakh"),
 }
 DNS_MODES = ("keep", "auto", "custom")
@@ -49,6 +50,7 @@ class Settings:
     selected_server_id: str = ""
     sub_url: str = ""  # ServerStore moves it to the encrypted list
     auto_failover: bool = True
+    auto_reconnect: bool = True  # while the Kill Switch keeps the internet closed after a drop
     tls_fragment: bool = True
     mux_enabled: bool = False
     smart_iran_bypass: bool = True
@@ -86,18 +88,22 @@ class Settings:
     custom_sites: list[dict[str, Any]] = field(default_factory=list)
     custom_modes: dict[str, Any] = field(default_factory=dict)
     mode_overrides: dict[str, Any] = field(default_factory=dict)
+    app_mode: str = "vpn"  # the VPN, or only another DNS
+    dns_choice: str = ""  # the DNS that was used last
+    dns_custom: list[dict[str, Any]] = field(default_factory=list)
+    dns_hidden: list[str] = field(default_factory=list)  # deleted entries of the original list
     home: HomeProfile = field(default_factory=HomeProfile)
 
 
 _SIMPLE_KEYS = {
-    "auto_failover", "tls_fragment", "mux_enabled", "smart_iran_bypass", "killswitch", "anti_geo", "webrtc_guard",
+    "auto_failover", "auto_reconnect", "tls_fragment", "mux_enabled", "smart_iran_bypass", "killswitch", "anti_geo", "webrtc_guard",
     "keepalive_mtu", "full_os_spoof", "split_safety_lock", "strict_killswitch", "auto_tune", "adblock",
     "keep_display_on", "block_shutdown", "start_with_windows", "connect_on_start", "hotkey",
     "guardian", "tutorial_seen", "auto_update",
 }  # fmt: skip
 
 # Structured values; the services that use them check every entry themselves.
-_STRUCTURED = {"custom_sites": list, "custom_modes": dict, "mode_overrides": dict}
+_STRUCTURED = {"custom_sites": list, "dns_custom": list, "custom_modes": dict, "mode_overrides": dict}
 
 
 def _coerce(default: Any, value: Any) -> Any:

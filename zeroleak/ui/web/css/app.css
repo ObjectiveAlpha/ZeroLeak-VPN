@@ -115,6 +115,8 @@ svg.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentCol
 [data-phase="connecting"] .brand .logo, [data-phase="disconnecting"] .brand .logo { color: var(--warn); }
 [data-phase="locked"] .brand .logo { color: var(--stop); }
 
+#mode { display: flex; margin: 0 10px 14px; }
+#mode button { flex: 1; }
 #nav { display: grid; gap: 1px; overflow-y: auto; }
 #nav button {
   display: flex; align-items: center; gap: 11px; width: 100%; padding: 7px 10px;
@@ -297,6 +299,8 @@ table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 @media (max-width: 1060px) {
   .servers :is(th, td):nth-child(3), :lang(ru) .servers :is(th, td):nth-child(2) { display: none; }
 }
+@media (max-width: 1060px) { .dns-list :is(th, td):nth-child(2) { display: none; } }
+.dns-list .btn { vertical-align: middle; }
 th { position: sticky; top: 0; z-index: 1; padding: 0; background: var(--panel); border-bottom: 1px solid var(--line); text-align: start; font-size: 13px; font-weight: 500; color: var(--muted); }
 th > span, th > button { display: block; width: 100%; padding: 10px 14px; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; }
 th > button { cursor: pointer; }
@@ -316,6 +320,7 @@ tbody tr:focus-visible { outline-offset: -2px; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .toolbar input[type="search"], .toolbar input[type="text"] { width: 240px; }
 .toolbar select { width: auto; max-width: 230px; }
+@media (max-width: 1060px) { .toolbar input[type="search"] { width: 170px; } .toolbar select { max-width: 160px; } }
 
 .list > li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); min-width: 0; }
 .list > li:first-child { border-top: 0; }
@@ -364,8 +369,8 @@ tbody tr:focus-visible { outline-offset: -2px; }
 @media (max-width: 1020px) { .steps { grid-template-columns: minmax(0, 1fr); } }
 .steps li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 12px; align-items: start; min-height: 34px; padding: 6px 0; }
 .steps .mark { display: grid; place-items: center; height: 21px; }
-.steps strong { font-weight: 500; }
-.steps .step-detail { margin-inline-start: 5px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.steps strong { font-weight: 500; unicode-bidi: isolate; }
+.steps .step-detail { margin-inline-start: 5px; unicode-bidi: plaintext; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .steps small { display: block; color: var(--muted); font-size: 13px; }
 .steps .pending, .steps .skipped { color: var(--muted); }
 .steps .skipped strong { text-decoration: line-through; text-decoration-color: var(--line-strong); }

@@ -63,14 +63,19 @@ def _elapsed_ms(started: float) -> int:
 class Resolver:
     """Resolves server names and remembers them.
 
-    Once the kill switch is on, DNS only works through the tunnel. The remembered addresses
-    are what makes failover and reconnecting possible after a drop.
+    Once the Kill Switch is on, the DNS of Windows only works through the tunnel. While the tunnel
+    is down, ``ask_alone`` finds the servers: it lets this app out to a few DNS servers and nobody else.
     """
+
+    _FRESH = 60.0  # seconds; within one attempt nothing is asked twice
 
     def __init__(self) -> None:
         self.offline = False  # set while the kill switch is on and the tunnel is down
+        self.ask_alone: Callable[[list[str]], dict[str, list[str]]] = lambda _: {}
         self._cache: dict[str, list[str]] = {}
+        self._asked: dict[str, float] = {}
         self._lock = threading.Lock()
+        self._asking = threading.Lock()
 
     def resolve(self, host: str) -> list[str]:
         try:
@@ -79,8 +84,11 @@ class Resolver:
                 return [host]
         except OSError:
             pass
-        if self.offline and (cached := self.cached(host)):
-            return cached
+        if self.offline:
+            self._renew([host])
+            if cached := self.cached(host):
+                return cached
+            raise OSError(f"The address of {host} could not be found.")
         try:
             addresses = list(dict.fromkeys(socket.gethostbyname_ex(host)[2]))
         except (OSError, UnicodeError) as exc:
@@ -89,9 +97,22 @@ class Resolver:
                 log.info("Using the remembered address of the server (DNS error: %s)", exc)
                 return cached
             raise OSError(f"The address of {host} could not be found.") from exc
-        with self._lock:
-            self._cache[host] = addresses
+        self._keep({host: addresses})
         return addresses
+
+    def _keep(self, addresses: dict[str, list[str]]) -> None:
+        with self._lock:
+            self._cache.update(addresses)
+            self._asked.update(dict.fromkeys(addresses, time.monotonic()))
+
+    def _renew(self, hosts: list[str]) -> None:
+        """Look up names past the Kill Switch. The remembered addresses stay for names that are not found."""
+        with self._asking:  # another thread may be looking for the same names
+            limit = time.monotonic() - self._FRESH
+            with self._lock:
+                old = [host for host in hosts if host not in self._cache or self._asked.get(host, limit) <= limit]
+            if old:
+                self._keep(self.ask_alone(old))
 
     def cached(self, host: str) -> list[str]:
         with self._lock:
@@ -115,8 +136,12 @@ class Resolver:
             self._cache = {**addresses, **self._cache}
 
     def warm(self, hosts: list[str], timeout: float) -> None:
-        """Look up many servers in parallel before the firewall is locked."""
-        pending = [host for host in dict.fromkeys(hosts) if not self.known(host)]
+        """Look up many servers at once, usually before the firewall is locked."""
+        names = [host for host in dict.fromkeys(hosts) if self.known(host) != [host]]
+        if self.offline:
+            self._renew(names)
+            return
+        pending = [host for host in names if not self.known(host)]
         if not pending:
             return
         pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="resolve")

@@ -40,6 +40,7 @@ SERVERS_FILE = DATA_DIR / "servers.dat"  # encrypted: links, passwords and the s
 PLAIN_SERVERS_FILE = DATA_DIR / "servers_list.json"  # a readable list, which is encrypted at the next start
 USAGE_FILE = DATA_DIR / "usage_analytics.json"
 SESSION_FILE = DATA_DIR / "session_journal.json"
+DNS_FILE = DATA_DIR / "dns_change.json"  # the DNS that Windows had before the DNS changer
 REGIONS_FILE = DATA_DIR / "regions_cache.json"
 RELEASES_FILE = DATA_DIR / "releases.json"  # the last answer of GitHub
 SWITCH_FILE = DATA_DIR / "version_switch.json"  # a change to another version that is not finished yet
@@ -50,7 +51,6 @@ RULES_DIR = DATA_DIR / "rules"
 TAILSCALE_DIR = DATA_DIR / "tailscale"  # the identity of this computer in the Tailscale network of the user
 
 WEB_DIR = (BUNDLE_DIR / "zeroleak" / "ui" / "web") if IS_FROZEN else (PACKAGE_DIR / "ui" / "web")
-
 
 
 def ensure_directories() -> None:

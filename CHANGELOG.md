@@ -2,6 +2,15 @@
 
 The app shows these texts under "What is new". Write one line for each change.
 
+## 1.1.0
+
+- New DNS mode: choose "DNS" at the top of the menu to change only the DNS server of Windows, without a VPN. You can add your own servers, delete entries and find the fastest one.
+- After every DNS change, ZeroLeak reads the settings from Windows again, looks up a website and shows which operator answers. If the new DNS does not work, your former one comes back.
+- Your former DNS returns when you close ZeroLeak, connect the VPN or shut Windows down.
+- When the Kill Switch blocks the internet, the home page has a "Reconnect" button.
+- "Reconnect" and "Connect to the best server" let only ZeroLeak go online. All other programs stay blocked until the VPN is back.
+- ZeroLeak also reconnects by itself while the internet is blocked. You can switch this off in Settings.
+
 ## 1.0.0
 
 - All internet traffic of your computer goes through your own server. Paste links of VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC and SOCKS5 or a subscription address, and connect.

@@ -86,6 +86,21 @@ foreach ($adapter in @(Get-NetAdapter)) {
     $servers = @((Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
     if ($servers -contains $tunnelDns) { Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ResetServerAddresses }
 }
+# The DNS changer writes down what every adapter had before. Servers that did not come from it stay.
+$changes = @("$env:ProgramData\ZeroLeakVPN\dns_change.json", "$root\ZeroLeak_Data\dns_change.json") |
+    Where-Object { Test-Path -LiteralPath $_ } |
+    ForEach-Object { Get-Content -LiteralPath $_ -Raw -Encoding UTF8 | ConvertFrom-Json }
+foreach ($change in @($changes)) {
+    foreach ($former in @($change.adapters)) {
+        $adapter = Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $former.guid }
+        if (-not $adapter) { continue }
+        $now = @((Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorAction SilentlyContinue).ServerAddresses)
+        if (-not ($now | Where-Object { $change.given -contains $_ })) { continue }
+        Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ResetServerAddresses
+        $servers = @("$($former.static_v4),$($former.static_v6)" -split '[\s,;]+' | Where-Object { $_ })
+        if ($servers.Count) { Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses $servers }
+    }
+}
 ipconfig.exe /flushdns | Out-Null
 
 Write-Host ''

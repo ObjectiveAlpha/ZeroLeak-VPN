@@ -100,6 +100,7 @@ class Maintenance:
         self._journal = journal
         self._events = events
         self._busy = threading.Lock()
+        self.dns_is_chosen: Callable[[], bool] = lambda: False  # by the DNS changer
 
     # ------------------------------------------------------------------ diagnosis
 
@@ -317,7 +318,9 @@ class Maintenance:
             detail = "; ".join(
                 (f"{i['label']}: " if key == "dns" else "") + f"{i['actual']}, should be {i['expected']}" for i in items
             )
-            if expected_now:
+            if key == "dns" and self.dns_is_chosen():
+                checks.append(Check(key, group, title, INFO, detail, "Changed on purpose with the DNS changer."))
+            elif expected_now:
                 checks.append(Check(key, group, title, INFO, detail, "Changed on purpose while the VPN is on."))
             else:
                 dead_dns = key == "dns" and any(system_state.has_tunnel_dns(a) for a in current.get("adapters") or [])
@@ -334,6 +337,8 @@ class Maintenance:
         """Run the chosen repairs and report each result."""
         if self._connection.phase in (Phase.CONNECTED, Phase.CONNECTING, Phase.DISCONNECTING):
             raise UserError("Disconnect the VPN before repairing Windows settings.", "connected")
+        if "dns" in fixes and self.dns_is_chosen():
+            raise UserError("The DNS changer is in use. Restore your former DNS there first.", "dns_chosen")
         conflicts.ensure_no_conflict()
         if not self._busy.acquire(blocking=False):
             raise UserError("Another check or repair is running.", "busy")

@@ -112,7 +112,8 @@ If the download does not work, press "Open core folder" in the window that insta
 wintun.dll there from a computer on which the app works, and open the app again.
 
 ZeroLeak needs 64-bit Windows 10 or 11. Close other VPN apps first.
-If the internet stays blocked, open the app and press "Restore my internet". If the app does not open, run EMERGENCY_RESTORE.bat.
+If the internet stays blocked, open the app and press "Reconnect", or "Restore my internet" to go online without the VPN.
+If the app does not open, run EMERGENCY_RESTORE.bat.
 
 @UPDATES@To go back to an earlier version, open "Updates and versions" in Settings. If the app does not open, run CHANGE_VERSION.bat.
 

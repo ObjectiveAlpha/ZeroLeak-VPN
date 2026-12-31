@@ -2,7 +2,7 @@
 "use strict";
 
 (() => {
-  const { h, icon, call, run, toast, state } = ZL;
+  const { h, icon, raw, call, run, toast, state } = ZL;
 
   const NAVIGATION = [
     ["home", "Home"], ["servers", "Servers"], ["map", "Map"], ["sites", "What opens?"],
@@ -14,12 +14,15 @@
     ["learn", "Learn"], ["repair", "Repair"], ["settings", "Settings"], ["logs", "Logs"], ["exit", "Exit"],
   ];
 
+  const DNS_NAVIGATION = [["dns", "DNS"], null, ["learn", "Learn"], ["settings", "Settings"], ["logs", "Logs"], ["exit", "Exit"]];
+
   let current = "", handlers = {};
 
   // ------------------------------------------------------------------ navigation
 
   ZL.open = (name, options) => {
     ZL.closeMenu();
+    if (name === "home" && ZL.dnsMode()) name = "dns";
     handlers.unmount?.();
     current = name;
     const page = document.getElementById("page");
@@ -36,11 +39,23 @@
   };
 
   function buildNavigation() {
-    document.getElementById("nav").replaceChildren(...NAVIGATION.map((item) =>
+    const mode = document.getElementById("mode");
+    mode.setAttribute("aria-label", ZL.translate("Mode"));
+    mode.replaceChildren(...[["vpn", "VPN"], ["dns", "DNS"]].map(([value, label]) =>
+      h("button", { type: "button", "aria-pressed": String((state.settings.app_mode === "dns") === (value === "dns")), onclick: () => ZL.setMode(value) }, raw(label))));
+    document.getElementById("nav").replaceChildren(...(ZL.dnsMode() ? DNS_NAVIGATION : NAVIGATION).map((item) =>
       item ? h("button", { type: "button", value: item[0], onclick: () => (item[0] === "exit" ? run(null, "app.exit") : ZL.open(item[0])), "aria-current": item[0] === current ? "page" : null }, icon(item[0]), item[1]) : h("div.gap")));
     const version = document.getElementById("version");
     ZL.set(version, `Version ${state.app.version}`);
     version.onclick = () => ZL.open("settings", { section: "updates" });
+  }
+
+  /** The app has two modes: the VPN, and only another DNS. */
+  ZL.setMode = (mode) => mode !== state.settings.app_mode && run(null, "settings.update", { app_mode: mode });
+
+  function showPhase() {
+    const { phase } = state.status;
+    document.documentElement.dataset.phase = ZL.dnsMode() && phase === "disconnected" && state.dns.active ? "connected" : phase;
   }
 
   // ------------------------------------------------------------------ theme and notices
@@ -73,7 +88,10 @@
     if (changed) {
       items.push(notice("", "Your settings have changed", "Reload the tunnel to use them. The Kill Switch stays on.", button("Reload tunnel", (e) => run(e.currentTarget, "connection.apply_routes"))));
     }
-    if (state.ready && !state.core.ready) {
+    if (state.dns.active && !ZL.dnsMode()) {
+      items.push(notice("info", raw(`DNS: ${state.dns.active.name}`), "The DNS changer is in use. Your former DNS comes back as soon as you connect the VPN.", button("Restore my former DNS", ZL.restoreDns)));
+    }
+    if (state.ready && !state.core.ready && !ZL.dnsMode()) {
       items.push(notice("", "The VPN core is missing", "It has to be installed before you can connect.", button("Install", () => ZL.coreDialog())));
     }
     items.push(ZL.updateNotice(notice, button) || "");
@@ -97,12 +115,12 @@
   async function askBeforeClose(status) {
     if (closeDialogOpen) return;
     closeDialogOpen = true;
-    const locked = status.phase === "locked";
+    const locked = status.phase === "locked", onlyDns = status.phase === "disconnected" && status.dns;
     const keepBlocked = h("input", { type: "checkbox" }), always = h("input", { type: "checkbox" });
     const close = (action) => call("app.close", { action, always: always.checked });
     await ZL.dialog({
       title: "Close ZeroLeak?",
-      text: locked ? "The Kill Switch is released and your Windows settings are restored." : "The VPN is turned off and your Windows settings are restored.",
+      text: onlyDns ? "Windows gets your former DNS back." : locked ? "The Kill Switch is released and your Windows settings are restored." : "The VPN is turned off and your Windows settings are restored.",
       body: [
         status.firewall_locked && h("label.check-line", keepBlocked, "Keep the internet blocked until I start ZeroLeak again"),
         h("label.check-line", always, "Use this every time (you can change it in Settings)"),
@@ -110,7 +128,7 @@
       actions: [
         { label: "Cancel", value: null },
         ...(state.tray ? [{ label: "Keep running next to the clock", run: () => close("tray") }] : []),
-        { label: locked ? "Restore and close" : "Disconnect and close", kind: "primary", run: () => close(keepBlocked.checked ? "locked" : "close") },
+        { label: locked || onlyDns ? "Restore and close" : "Disconnect and close", kind: "primary", run: () => close(keepBlocked.checked ? "locked" : "close") },
       ],
     });
     closeDialogOpen = false;
@@ -124,7 +142,8 @@
     status(data) {
       const before = state.status.phase;
       state.status = data;
-      document.documentElement.dataset.phase = data.phase;
+      state.retryAt = data.retry_in > 0 ? performance.now() + data.retry_in * 1000 : 0;
+      showPhase();
       if (data.exit?.ip) state.exitChecking = false;
       if (data.phase !== "connected") { state.connections = []; state.telemetry = null; }
       if (before !== data.phase) {
@@ -140,13 +159,20 @@
       if (index >= 0) state.servers.items[index] = server;
     },
     settings(data) {
-      const before = state.settings.language;
+      const before = state.settings.language, mode = state.settings.app_mode;
       state.settings = data;
       ZL.refreshNotices();
       applyTheme();
+      if (mode !== data.app_mode) {
+        showPhase();
+        buildNavigation();
+        if (current !== "settings") ZL.open("home");
+      }
       if (before !== data.language) applyLanguage();
     },
     steps(data) { state.steps = data; },
+    dns(data) { state.dns = data; showPhase(); ZL.refreshNotices(); },
+    dns_tested({ id, ms }) { state.dnsTimes[id] = ms; },
     blocked(data) { state.blocked = data; },
     site_result(data) { ZL.siteEvents.result(data); },
     sites_done(data) { ZL.siteEvents.done(data); },
@@ -191,7 +217,7 @@
     welcomed = true;
     const first = state.backups.find((b) => b.kind === "first_run" && b.this_machine);
     if (!state.settings.home.confirmed && first) await ZL.confirmHome(first.taint);
-    if (!state.core.ready) ZL.coreDialog();
+    if (!state.core.ready && !ZL.dnsMode()) ZL.coreDialog();
   }
 
   function dispatch(topic, data) {
@@ -207,7 +233,7 @@
   async function load() {
     const data = await call("bootstrap");
     Object.assign(state, data);
-    document.documentElement.dataset.phase = data.status.phase;
+    showPhase();
     return data.cursor;
   }
 

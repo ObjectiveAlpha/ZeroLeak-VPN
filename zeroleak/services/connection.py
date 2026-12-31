@@ -24,7 +24,7 @@ from typing import Any, TypeVar
 
 import psutil
 
-from ..constants import TUN_NAME, XRAY_PORT
+from ..constants import TUN_DNS, TUN_NAME, XRAY_PORT
 from ..core import binaries, live_rules, xray
 from ..core.config import DIRECT_TAG, SINK_TAG, TunnelOptions, build_tunnel_config, prepare_outbound
 from ..core.engine import CoreEngine, free_loopback_port
@@ -34,7 +34,7 @@ from ..core.tactics import IKEV2, LOGIN_TYPES, TAILSCALE, Tactic
 from ..errors import Cancelled, ConnectError, UserError
 from ..events import EventHub
 from ..logs import step
-from ..network import probes
+from ..network import dns, probes
 from ..network.capture import PacketCapture
 from ..network.probes import resolver
 from ..paths import SINGBOX_EXE, XRAY_EXE
@@ -60,6 +60,10 @@ log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 4
 MAX_CONNECTION_ROWS = 200
+RETRY_PAUSES = (10, 20, 30, 60)  # seconds between the attempts while the Kill Switch keeps everything closed
+# Trying again changes nothing here, the user has to do something first.
+_HOPELESS = {"firewall_failed", "capture_failed", "weak_server", "core_missing", "xray_missing", "no_server"}
+_STAYS_BLOCKED = "Only ZeroLeak may go online until the VPN is back. Everything else stays blocked."
 
 _T = TypeVar("_T")
 
@@ -138,6 +142,7 @@ class ConnectionManager:
         self.capture = PacketCapture(self._host_of)
         self.on_change: Callable[[], None] = lambda: None  # e.g. refresh the privacy score
         self.on_phase: Callable[[Phase], None] = lambda _: None  # tray icon, keep-awake
+        self.before_connecting: Callable[[], None] = lambda: None  # the DNS changer gives Windows its own DNS back
 
         self._operation = threading.Lock()
         self._exit_lookup = threading.Lock()
@@ -166,6 +171,14 @@ class ConnectionManager:
         self._ikev2 = False  # Windows has a connection for us
         self._logs_in_first = False  # the server is not ready as soon as the core runs
         self._place: Place | None = None  # what Windows shows at the moment instead of the real place
+        self._wanted = ""  # the server to come back to after a drop
+        self._from_lock = False  # this attempt started behind the Kill Switch, and stopping it must not open anything
+        self._locked_before = False
+        self._failures = 0
+        self._retry_at = 0.0  # when the next attempt starts, by the clock of time.monotonic()
+        self._no_network = False
+        resolver.offline = locked
+        resolver.ask_alone = self._ask_past_the_lock
         servers.open_way = self.let_through
         servers.in_use = lambda: self.active_id
 
@@ -187,6 +200,11 @@ class ConnectionManager:
     @property
     def ping(self) -> int:
         return self._ping
+
+    @property
+    def tries_again(self) -> bool:
+        """The internet is still blocked after an automatic attempt, which is no news for the user."""
+        return self._failures > 1
 
     @property
     def core_configs(self) -> dict[str, dict[str, Any]]:
@@ -218,8 +236,16 @@ class ConnectionManager:
             "firewall_locked": self._journal.firewall_locked,
             "session_open": self._journal.active,
             "routes_changed": self._routes_changed and self.connected,
+            "from_lock": self._from_lock and self._phase is Phase.CONNECTING,
+            "retry_in": self._retry_in(),
             "exit": self._exit,
         }
+
+    def _retry_in(self) -> int:
+        """Seconds until the next automatic attempt. 0: there is none, -1: it waits for a network."""
+        if self._phase is not Phase.LOCKED or not self._retry_at:
+            return 0
+        return -1 if self._no_network else max(1, round(self._retry_at - time.monotonic()))
 
     def _publish(self) -> None:
         self._events.publish("status", self.status())
@@ -229,6 +255,8 @@ class ConnectionManager:
         self._phase, self._detail = phase, detail
         if phase is not Phase.CONNECTED:
             self._exit = {}
+        if phase in (Phase.LOCKED, Phase.DISCONNECTED):
+            resolver.offline = phase is Phase.LOCKED
         if changed:
             log.info("Status: %s%s", phase.value, f" - {detail}" if detail else "")
         self._publish()
@@ -244,6 +272,7 @@ class ConnectionManager:
 
     def _new_ticket(self) -> int:
         self._ticket += 1
+        self._retry_at = 0.0
         return self._ticket
 
     def _check(self, ticket: int) -> None:
@@ -294,11 +323,40 @@ class ConnectionManager:
         conflicts.ensure_no_conflict()
         if entry is not None:
             self._servers.select(entry["id"])
+            self._wanted = str(entry["id"])
         self._requested = request
+        self._failures = 0
+        self._from_lock = self._phase is Phase.LOCKED or (self._phase is Phase.CONNECTING and self._from_lock)
         ticket = self._new_ticket()
-        self._set(Phase.CONNECTING)
+        self._set(Phase.CONNECTING, _STAYS_BLOCKED if self._from_lock else "")
         self.progress.begin("connect", skip=set() if smart else {"choose"})
         self._spawn("connect", self._connect_job, entry, ticket)
+
+    def reconnect(self) -> None:
+        """Back to the server of the last connection, or to the best one when that server is gone."""
+        entry = self._servers.find(self._wanted)
+        entry = entry or self._servers.selected
+        self.connect(str(entry["id"]) if entry else "", smart=entry is None)
+
+    def cancel(self) -> None:
+        """Stop connecting. What was blocked before stays blocked."""
+        if not (self._phase is Phase.CONNECTING and self._from_lock):
+            if self._phase is Phase.CONNECTING:
+                self.disconnect("session")
+            return
+        ticket = self._new_ticket()
+        self._requested = ""
+        self._engine.stop()  # the connecting job may be waiting for an answer of the core
+        self._spawn("cancel", self._cancel_job, ticket)
+
+    def _cancel_job(self, ticket: int) -> None:
+        with self._operation:
+            self._check(ticket)
+            self._teardown()
+            firewall.revoke_tunnel()
+            self.progress.finish()
+            self._set(Phase.LOCKED, "Stopped. The internet stays blocked.")
+        self.on_change()
 
     def apply_routes(self) -> None:
         """Restart the core with new direct routes; the kill switch stays on."""
@@ -415,7 +473,9 @@ class ConnectionManager:
         with self._operation:
             self._check(ticket)
             self._history.end("ok")  # another server was chosen while one was connected
+            self._locked_before = self._journal.firewall_locked
             try:
+                self.before_connecting()
                 self._take_over_lock()
                 with step(log, f"connect to '{entry.get('name') if entry else 'the best server'}'"):
                     if entry is None:
@@ -451,6 +511,27 @@ class ConnectionManager:
             log.warning("Removing a Kill Switch that belongs to no session")
             firewall.unlock()
 
+    def _ask_past_the_lock(self, names: list[str]) -> dict[str, list[str]]:
+        """Find servers while everything is closed. Only this app gets out, only to DNS servers, only for this moment."""
+        if not self._journal.firewall_locked:
+            return {}
+        own = [server for adapter in registry.read_state()["adapters"] if adapter["status"] == "Up" for server in self._own_dns(adapter)]
+        self._journal.mark(filters=True)
+        try:
+            with firewall.lookup_allowed((*own, *dns.PUBLIC_SERVERS)):
+                found = dns.find(names, own)
+        except ConnectError as exc:
+            log.warning("The servers cannot be looked up: %s", exc)
+            return {}
+        log.info("%s of %s servers were looked up while everything else stayed blocked", len(found), len(names))
+        return found
+
+    @staticmethod
+    def _own_dns(adapter: dict[str, Any]) -> list[str]:
+        """The DNS servers of the network, without the one inside the tunnel."""
+        servers = system_state.split_dns(adapter.get("static_v4")) + system_state.split_dns(adapter.get("dhcp_v4"))
+        return [server for server in servers if server != TUN_DNS and not server.startswith("127.")]
+
     def let_through(self, addresses: Iterable[str]) -> None:
         """This app wants to test these servers. While the Kill Switch is on, that needs a permission."""
         with self._testable_lock:
@@ -473,11 +554,10 @@ class ConnectionManager:
             candidates = self._chooser.only_strong(candidates)
             if not candidates:
                 raise ConnectError("None of your servers is safe enough for Guardian.", "weak_server")
+        self._interruptible(ticket, resolver.warm, [link.server for _, link in candidates], 4.0)
         if self._journal.firewall_locked:
             candidates = [(e, link) for e, link in candidates if resolver.known(link.server)]
             self.let_through(ip for _, link in candidates for ip in resolver.known(link.server))
-        else:
-            self._interruptible(ticket, resolver.warm, [link.server for _, link in candidates], 4.0)
         return self._interruptible(ticket, self._chooser.by_latency, candidates)
 
     def _establish_best(self, ticket: int) -> None:
@@ -528,6 +608,7 @@ class ConnectionManager:
         self._enter(ticket, "lookup", name)
         address = self._look_up(link, ticket)
         self._teardown()
+        resolver.offline = self._journal.firewall_locked
         self._active = entry
         self._publish()
 
@@ -613,6 +694,7 @@ class ConnectionManager:
 
     def _connected(self, entry: Entry, link: ProxyLink, name: str, tactic: Tactic, ticket: int) -> None:
         resolver.offline = False
+        self._wanted, self._failures, self._from_lock = str(entry["id"]), 0, False
         self._tactic = tactic
         self._active_label = name
         self._since = time.time()
@@ -644,8 +726,7 @@ class ConnectionManager:
         except OSError as exc:
             if resolver.offline:
                 raise ConnectError(
-                    f"{link.server} cannot be looked up while the Kill Switch blocks the internet. "
-                    "Restore your internet first, then connect.",
+                    f"The address of {link.server} could not be found. Check your internet connection or choose another server.",
                     "locked_dns",
                 ) from exc
             raise
@@ -823,19 +904,66 @@ class ConnectionManager:
         while TUN_NAME in psutil.net_if_stats() and time.monotonic() < deadline:
             time.sleep(0.15)
 
-    def _after_failure(self, message: str, code: str = "", entry: Entry | None = None) -> None:
+    def _after_failure(self, message: str, code: str = "", entry: Entry | None = None, *, retry: bool = True) -> None:
         self.progress.fail(message)
         if entry is not None:  # automatic attempts are recorded one by one where they fail
             self._history.failed(entry["id"], str(entry.get("name")), message)
         self._teardown()
-        if self._journal.firewall_locked and code != "firewall_failed":
+        # When a new lock is refused, the one from before is still complete: Windows replaces it as a whole or not at all.
+        still_locked = code != "firewall_failed" or (self._locked_before and wfp.is_locked())
+        if self._journal.firewall_locked and still_locked:
             firewall.revoke_tunnel()
+            self._retry_at = 0.0
+            if retry and code not in _HOPELESS and self._settings.values.auto_reconnect:
+                self._plan_retry()
             self._set(Phase.LOCKED, message)
         else:
             self._close_session()
             self._set(Phase.DISCONNECTED, message)
         self._servers.publish()
         self.on_change()
+
+    # ------------------------------------------------------------------ again and again behind the lock
+
+    def _plan_retry(self) -> None:
+        pause = RETRY_PAUSES[min(self._failures, len(RETRY_PAUSES) - 1)]
+        self._failures += 1
+        self._retry_at, self._no_network = time.monotonic() + pause, False
+        self._spawn("retry", self._retry_job, self._ticket)
+
+    def _retry_job(self, ticket: int) -> None:
+        """Wait, then try to come back. Every command of the user ends this."""
+        while (left := self._retry_at - time.monotonic()) > 0 or uplink.find() is None:
+            self._check(ticket)
+            if not self._settings.values.auto_reconnect:
+                self._retry_at = 0.0
+                self._publish()
+                return
+            if left <= 0 and not self._no_network:
+                self._no_network = True
+                self._publish()
+            time.sleep(0.2 if left > 0 else 1.0)
+        with self._operation:
+            self._check(ticket)
+            ticket = self._new_ticket()
+            self._locked_before = self._from_lock = True
+            self._set(Phase.CONNECTING, _STAYS_BLOCKED)
+            self.progress.begin("connect")
+            wanted = self._servers.find(self._wanted)
+            wanted = wanted or self._servers.selected
+            try:
+                conflicts.ensure_no_conflict()
+                self._take_over_lock()
+                if wanted is None or self._settings.values.auto_failover:
+                    self._fail_over(wanted, ticket)
+                else:
+                    self._establish(wanted, ticket)
+            except Cancelled:
+                self._teardown()
+                raise
+            except (UserError, OSError, ValueError) as exc:
+                log.warning("Still no connection: %s", exc)
+                self._after_failure(str(exc), getattr(exc, "code", ""))
 
     def _close_session(self) -> None:
         """Undo the changes of a failed connection; skipped when nothing was changed yet."""
@@ -901,6 +1029,7 @@ class ConnectionManager:
             self._history.end("drop", reason)
             ticket = self._new_ticket()
             failed = self._active
+            self._locked_before = self._from_lock = self._journal.firewall_locked
             self._set(Phase.CONNECTING, "Connection lost. Looking for a way back.")
             self.progress.begin("connect")
             self._teardown()
@@ -913,7 +1042,7 @@ class ConnectionManager:
                 except (UserError, OSError, ValueError) as exc:
                     log.error("No other server works: %s", exc)
             self._check(ticket)
-            self._after_failure(reason)
+            self._after_failure(reason, retry=allow_failover)
         self._events.toast(reason, "error")
 
     def guard_cut(self, reason: str, ticket: int) -> None:
@@ -948,15 +1077,16 @@ class ConnectionManager:
         finally:
             self._operation.release()
 
-    def _fail_over(self, failed: Entry, ticket: int, *, avoid: bool = False) -> None:
+    def _fail_over(self, failed: Entry | None, ticket: int, *, avoid: bool = False) -> None:
         """Retry the same server when it answers again, then the best other ones."""
         resolver.offline = self._journal.firewall_locked
         self._enter(ticket, "choose", "Looking for a working server")
         reachable = self._reachable_candidates(ticket)
+        failed_id = failed["id"] if failed else ""
         if avoid:
-            reachable = [item for item in reachable if item[0]["id"] != failed["id"]]
+            reachable = [item for item in reachable if item[0]["id"] != failed_id]
         else:
-            reachable.sort(key=lambda item: item[0]["id"] != failed["id"])
+            reachable.sort(key=lambda item: item[0]["id"] != failed_id)
         self._try_in_order(reachable, ticket)
         self._events.toast(f"Reconnected through {self._active_label}", "success")
 

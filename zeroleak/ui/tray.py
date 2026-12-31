@@ -76,6 +76,9 @@ class Tray:
         *,
         text: Callable[..., str],
         phase: Callable[[], str],
+        dns: Callable[[], str],
+        dns_mode: Callable[[], bool],
+        on_dns: Callable[[], None],
         previous: Callable[[], str],
         on_open: Callable[[], None],
         on_connect: Callable[[bool], None],
@@ -85,6 +88,9 @@ class Tray:
     ) -> None:
         self._text = text
         self._phase = phase
+        self._dns = dns  # the name of the DNS that the user has chosen, or an empty text
+        self._dns_mode = dns_mode
+        self._on_dns = on_dns
         self._previous = previous  # the version that "go back" leads to, or an empty text
         self._on_open = on_open
         self._on_connect = on_connect
@@ -105,17 +111,27 @@ class Tray:
             item = pystray.MenuItem
 
             def idle(_: Any) -> bool:
-                return self._phase() in ("disconnected", "locked")
+                return self._phase() == "locked" or (self._phase() == "disconnected" and not self._dns_mode())
 
             menu = pystray.Menu(
                 item(lambda _: self._text("Open ZeroLeak"), lambda: self._on_open(), default=True),
                 pystray.Menu.SEPARATOR,
-                item(lambda _: self._text("Connect"), lambda: self._on_connect(False), visible=idle),
+                item(
+                    lambda _: self._text("Reconnect" if self._phase() == "locked" else "Connect"),
+                    lambda: self._on_connect(False),
+                    visible=idle,
+                ),
                 item(lambda _: self._text("Connect to the best server"), lambda: self._on_connect(True), visible=idle),
                 item(
                     lambda _: self._text("Disconnect"),
                     lambda: self._on_disconnect(),
                     visible=lambda _: self._phase() in ("connected", "connecting"),
+                ),
+                item(lambda _: self._text("Restore my former DNS"), lambda: self._on_dns(), visible=lambda _: bool(self._dns())),
+                item(
+                    lambda _: self._text("Use my last DNS again"),
+                    lambda: self._on_dns(),
+                    visible=lambda _: self._dns_mode() and not self._dns() and self._phase() == "disconnected",
                 ),
                 pystray.Menu.SEPARATOR,
                 item(
@@ -139,8 +155,10 @@ class Tray:
             return
         try:
             phase = self._phase()
-            self._icon.icon = _draw(phase)
-            self._icon.title = f"{APP_NAME}: {self._text(_PHASES[phase])}"[:120]
+            dns = self._dns() if phase == "disconnected" else ""
+            self._icon.icon = _draw("connected" if dns else phase)
+            state = f"DNS {dns}" if dns else self._text("DNS changer" if self._dns_mode() and phase == "disconnected" else _PHASES[phase])
+            self._icon.title = f"{APP_NAME}: {state}"[:120]
             self._icon.update_menu()
         except Exception:
             log.exception("The tray icon could not be updated")

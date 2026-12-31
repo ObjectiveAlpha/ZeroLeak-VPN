@@ -17,6 +17,14 @@
     average: ["Calculate the average", ""],
     download: ["Download 100 KB", "Uses little of your data and is still enough to compare servers."],
     result: ["Calculate the speed", ""],
+    dns_try: ["Ask the DNS server", "A server that does not answer would cut you off from every website."],
+    dns_before: ["Save your present DNS", "It is written down before anything changes."],
+    dns_set: ["Give the new DNS to Windows", "Every connected adapter gets it, and old answers are forgotten."],
+    dns_read: ["Read the settings again", "Windows is asked anew which servers it uses."],
+    dns_lookup: ["Find a website", "The way every program does it."],
+    dns_seen: ["See who really answers", "A name that nobody has ever used is looked up, so the answer cannot come from a memory."],
+    dns_former: ["Give the former DNS back", "Only adapters that still have the DNS from here are touched."],
+    dns_read_former: ["Read the settings again", "Windows is asked anew which servers it uses."],
     rule_save: ["Save the website", "Everything that belongs to the same address is included."],
     rule_core: ["Hand it to the running tunnel", "The tunnel reads the new rule without a restart."],
     rule_move: ["Move open connections", "Only connections to this website are opened again. Everything else stays."],
@@ -28,6 +36,9 @@
     deep: ["webrtc", "ipv6", "adapter_dns", "dns_ask_1", "dns_ask_2", "dns_judge"],
     ping: ["target", "measure", "average"],
     speed: ["target", "download", "result"],
+    dns_change: ["dns_try", "dns_before", "dns_set", "dns_read", "dns_lookup", "dns_seen"],
+    dns_check: ["dns_try", "dns_read", "dns_lookup", "dns_seen"],
+    dns_back: ["dns_former", "dns_read_former", "dns_lookup"],
     route: ["rule_save", "rule_core", "rule_move", "rule_test", "rule_ip"],
   };
 
@@ -91,7 +102,7 @@
       title, text, wide: true, body,
       actions: [
         { label: "Copy report", kind: "copy-report", run: async () => { await ZL.copy(report, "Report copied"); return false; } },
-        ...(kind === "route" ? [] : [{ label: "Run again", kind: "run-again", run: () => { if (!busy) start(box); return false; } }]),
+        ...(["route", "dns_change", "dns_back"].includes(kind) ? [] : [{ label: "Run again", kind: "run-again", run: () => { if (!busy) start(box); return false; } }]),
         { label: "Close", kind: "primary", value: null },
       ],
     });

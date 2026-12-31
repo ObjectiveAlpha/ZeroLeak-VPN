@@ -62,14 +62,19 @@ def _resolvers_from_ip_api(report: Reporter) -> list[dict[str, str]]:
     found = []
     for number in (1, 2):
         report.note(f"Question {number} of 2")
-        try:
-            _, body = http_get(f"http://{uuid.uuid4().hex}.edns.ip-api.com/json", 6.0)
-            info = json.loads(body.decode("utf-8")).get("dns") or {}
-            if info.get("ip"):
-                found.append({"ip": info["ip"], "info": info.get("geo") or "Unknown"})
-        except (OSError, ValueError) as exc:
-            log.debug("ip-api DNS probe failed: %s", exc)
+        if answer := who_answers():
+            found.append(answer)
     return found
+
+
+def who_answers() -> dict[str, str]:
+    """The DNS server that asks for a new name on behalf of this computer. Empty when the test server is silent."""
+    try:
+        info = json.loads(http_get(f"http://{uuid.uuid4().hex}.edns.ip-api.com/json", 5.0)[1].decode("utf-8")).get("dns") or {}
+    except (OSError, ValueError) as exc:
+        log.debug("The DNS server cannot be seen from outside: %s", exc)
+        return {}
+    return {"ip": info["ip"], "info": info.get("geo") or "Unknown"} if info.get("ip") else {}
 
 
 def _resolvers_from_bash_ws(report: Reporter) -> list[dict[str, str]]:

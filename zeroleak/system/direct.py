@@ -19,7 +19,7 @@ from .wfp import Guid
 
 log = logging.getLogger(__name__)
 
-_NAME_SERVER = 0x2
+_NAME_SERVER, _FOR_IPV6 = 0x2, 0x1
 _NO_MORE_ITEMS = 259
 _NO_CHANGE = 0xFFFFFFFF
 _SERVICE_START = {"Automatic": 2, "Manual": 3, "Disabled": 4}
@@ -87,14 +87,16 @@ def _checked(result: Any) -> Any:
 # --------------------------------------------------------------------------- single settings
 
 
-def set_dns(guid: str, servers: str) -> None:
-    """The fixed IPv4 servers of an adapter, with commas. An empty text: whatever the router says."""
+def set_dns(guid: str, servers: str, *, version: int = 4) -> None:
+    """The fixed servers of an adapter for one version of IP, with commas. An empty text: whatever the router says."""
     if function := getattr(_iphlpapi, "SetInterfaceDnsSettings", None):
         function.argtypes = (Guid, ctypes.POINTER(_DnsSettings))
-        if code := function(Guid.parse(guid), _DnsSettings(version=1, flags=_NAME_SERVER, name_server=servers)):
+        flags = _NAME_SERVER | (_FOR_IPV6 if version == 6 else 0)
+        if code := function(Guid.parse(guid), _DnsSettings(version=1, flags=flags, name_server=servers)):
             raise ctypes.WinError(code)
         return
-    path = rf"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{guid}"  # Windows 10 before 2004
+    service = "Tcpip6" if version == 6 else "Tcpip"
+    path = rf"SYSTEM\CurrentControlSet\Services\{service}\Parameters\Interfaces\{guid}"  # Windows 10 before 2004
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path, 0, winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY) as key:
         winreg.SetValueEx(key, "NameServer", 0, winreg.REG_SZ, servers)
 

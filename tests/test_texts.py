@@ -18,7 +18,7 @@ _OWN_TEXTS = (
     *(f"{language}.js" for language in TRANSLATIONS), *(f"learn-{language}.js" for language in LANGUAGES),
     "help.js", "diagrams.js", "demo.js", "i18n.js", "fonts.js",
 )  # fmt: skip
-_NO_TEXTS = ("tables.py", "wfp.py")
+_NO_TEXTS = ("tables.py", "wfp.py", "dns_servers.py")
 
 # Commands, addresses, names in the registry, drawings
 _TECHNICAL = re.compile(
@@ -31,7 +31,7 @@ _ALLOWED = {
     "QUIC + TLS", "TCP + TLS", "OpenVPN", "SOCKS5", "IKEv2", "SSH", "Tailscale", "AnyTLS", "Snell", "PRIVATE KEY", "ZeroLeak IKEv2", "ZeroLeak IKEv2 test",
     "Cisco AnyConnect", "GlobalProtect", "Fortinet", "Pulse Secure", "Network Connect", "United Kingdom", "Türkiye", "KB", "MB", "GB", "TB", "KB/s", "MB/s", "Epic Games", "Google Play", "X (Twitter)", "Bundle Import",
     "DHCP request", "DHCP answer", "DHCPv6 request", "DHCPv6 answer", "DNS outside the tunnel", "Local name search", "WebRTC address search",
-    "Local proxy program", "Server check of this app", "Everything else", "Home network", f"IPv6 neighbor discovery {HOLE}",
+    "Local proxy program", "Server check of this app", "Server lookup of this app", "Everything else", "Home network", f"IPv6 neighbor discovery {HOLE}",
     f"The {HOLE} in this WireGuard config is missing or damaged.",
     "DNS of", "DNS query", "DNS answer", "Windows did not accept the autostart task:", "The core rejected this server's configuration:",
     "Output closed, exit code %s", f"Unknown command {HOLE}", f"Unhandled rejection: {HOLE}", f"Event {HOLE} on page {HOLE}: {HOLE}", f"Start-up: {HOLE}",

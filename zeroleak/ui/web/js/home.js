@@ -40,7 +40,7 @@
 
   ZL.pages.home = {
     mount(root) {
-      const headline = h("h1"), sub = h("p.sub.selectable"), actions = h("div.hero-actions");
+      const headline = h("h1"), sub = h("p.sub.selectable"), again = h("p.muted.num"), actions = h("div.hero-actions");
       const pcDetail = h("small"), serverName = h("strong.clip"), serverDetail = h("small.clip"), netTitle = h("strong.clip.selectable"), netDetail = h("small.clip");
       const lines = routeLines(), flow = ZL.flow(lines, () => ["disconnected", "connecting", "connected"].includes(state.status.phase));
       const chart = ZL.trafficPanel(), steps = ZL.stepList(), modes = ZL.modeBar(), guardian = ZL.guardianPanel(), dashboard = h("div.stack");
@@ -50,7 +50,7 @@
       const test = (label, start) => h("button.btn.small", { type: "button", onclick: () => start().then(renderFacts) }, label);
 
       root.append(
-        h("section.hero", h("div", h("div.title-line", headline, ZL.helpButton("home")), sub), actions),
+        h("section.hero", h("div", h("div.title-line", headline, ZL.helpButton("home")), sub, again), actions),
         h("section.route", { "aria-hidden": "true" }, lines, h("div.barrier"),
           h("div.stations",
             station("computer", h("strong", "This computer"), pcDetail),
@@ -73,6 +73,7 @@
       function renderHero() {
         const { phase, detail, firewall_locked: locked, exit } = state.status;
         const [title, fallback] = HEADLINES[phase];
+        renderAgain();
         ZL.set(headline, title);
         headline.className = { connected: "safe", locked: "stop", disconnected: "warn" }[phase] || "";
         ZL.set(sub, detail || fallback);
@@ -80,12 +81,13 @@
         const button = (label, onclick, kind = "") => h("button.btn", { type: "button", class: kind, onclick }, label);
         const chosen = ZL.selectedServer();
         const connectChosen = chosen ? button(raw(`${ZL.translate("Connect to")} ${chosen.name}`), () => ZL.connect(chosen.id)) : button("Add server", () => ZL.serverForm());
+        const restore = () => button("Restore my internet", () => ZL.disconnect({ alwaysAsk: true }));
         const buttons = {
           disconnected: [state.servers.items.length ? button("Connect to the best server", () => ZL.connect("", { smart: true }), "primary") : null, connectChosen, button("Choose another server", () => ZL.open("servers"), "quiet")],
-          connecting: [button("Cancel", () => run(null, "connection.disconnect", { target: "session" }), "primary")],
+          connecting: [button("Cancel", () => run(null, "connection.cancel"), "primary"), state.status.from_lock ? restore() : null],
           connected: [button("Disconnect", () => ZL.disconnect(), "primary"), button("Change server", () => ZL.open("servers"))],
           disconnecting: [h("button.btn.primary.busy", { type: "button", disabled: true }, "Restoring")],
-          locked: [button("Restore my internet", () => ZL.disconnect({ alwaysAsk: true }), "primary"), button("Connect to the best server", () => ZL.connect("", { smart: true })), button("Find the problem", () => ZL.open("repair", { diagnose: true }))],
+          locked: [button("Reconnect", () => run(null, "connection.reconnect"), "primary"), button("Connect to the best server", () => ZL.connect("", { smart: true })), restore(), button("Find the problem", () => ZL.open("repair", { diagnose: true }))],
         }[phase];
         actions.replaceChildren(...buttons.filter(Boolean));
 
@@ -99,6 +101,14 @@
         ZL.set(netDetail, phase === "connected" ? place || " " : phase === "disconnected" ? "Sees your real address" : phase === "locked" ? "Not reachable" : " ");
         flow.wake();
       }
+
+      /** ZeroLeak tries to come back by itself while the internet is blocked. */
+      function renderAgain() {
+        const { phase, retry_in: seconds } = state.status, left = Math.ceil((state.retryAt - performance.now()) / 1000);
+        again.hidden = phase !== "locked" || !seconds;
+        if (!again.hidden) ZL.set(again, seconds < 0 ? "Waiting for a network. ZeroLeak reconnects as soon as there is one." : left > 0 ? `Next automatic attempt in ${left} seconds` : "Trying again");
+      }
+      const clock = setInterval(renderAgain, 500);
 
       /** The steps are shown while working, for a moment after success, and until the next try after a failure. */
       function renderSteps() {
@@ -156,7 +166,7 @@
         exit_checking: () => { renderHero(); renderFacts(); },
         telemetry: renderTraffic,
         theme: chart.restyle,
-        unmount: () => { flow.stop(); chart.stop(); steps.stop(); clearTimeout(stepsTimer); },
+        unmount: () => { clearInterval(clock); flow.stop(); chart.stop(); steps.stop(); clearTimeout(stepsTimer); },
       };
     },
   };

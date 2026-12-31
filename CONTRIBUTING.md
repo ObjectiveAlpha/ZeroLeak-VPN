@@ -39,8 +39,9 @@ zeroleak/
   texts.py              translations for the menu next to the clock and the message boxes
   system/               Windows: Kill Switch, DNS, clock and region, backup, sleep and shutdown, versions
   core/                 sing-box and Xray: download, reading links and files, configuration, running
-  network/              ping, speed, leak tests, subscriptions, packet capture
-  services/             connection, Guardian, modes, servers, routes, usage, restore, updates
+  dns_servers.py        the list of the DNS changer
+  network/              ping, speed, DNS questions, leak tests, subscriptions, packet capture
+  services/             connection, DNS changer, Guardian, modes, servers, routes, usage, restore, updates
   ui/                   window, icon next to the clock, and the pages (ui/web)
 tests/                  tests with a simulated Windows and server
 tools/                  build and release, emergency restore, change of version, Kill Switch test

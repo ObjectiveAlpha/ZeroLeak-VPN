@@ -23,6 +23,7 @@ from .events import EventHub
 from .network.probes import resolver
 from .services.blocker import Blocker
 from .services.connection import ConnectionManager, Phase
+from .services.dns_changer import DnsChanger
 from .services.guardian import Guardian
 from .services.history import History
 from .services.maintenance import Maintenance
@@ -85,6 +86,10 @@ class Application:
         self.matrix = SiteMatrix(self.settings, self.servers, self.finder, self.events)
         self.privacy = PrivacyScore(self.connection, self.settings, self.routing, self.journal, self.events)
         self.maintenance = Maintenance(self.connection, self.recovery, self.servers, self.journal, self.events)
+        self.dns = DnsChanger(self.settings, self.events)
+        self.dns.vpn_is_off = lambda: self.connection.phase is Phase.DISCONNECTED
+        self.connection.before_connecting = self.dns.make_way
+        self.maintenance.dns_is_chosen = lambda: self.dns.active
         self.updates = Updates(self.settings, self.events)
         self.core_job = threading.Lock()
         self.site_job = threading.Lock()
@@ -125,10 +130,13 @@ class Application:
         self.tray = Tray(
             text=self.native,
             phase=lambda: self.connection.phase.value,
+            dns=lambda: self.dns.active_name,
+            dns_mode=lambda: self.settings.values.app_mode == "dns",
+            on_dns=self.toggle_dns,
             previous=self.updates.previous,
             on_open=self.show_window,
             on_connect=self._connect_from_tray,
-            on_disconnect=self.connection.disconnect,
+            on_disconnect=self._stop_connection,
             on_previous=self._offer_previous,
             on_exit=self.request_exit,
         )
@@ -145,6 +153,7 @@ class Application:
         )
         self.connection.on_change = self._on_connection_change
         self.connection.on_phase = self._on_phase
+        self.dns.on_change = self.tray.refresh
         elevation.on_show_request(self.show_window)
         threading.Thread(target=self._prepare, args=(minimized,), name="startup", daemon=True).start()
         self.window.run()
@@ -170,7 +179,7 @@ class Application:
     def _on_phase(self, phase: Phase) -> None:
         self.apply_background_settings()
         self.guardian.update()
-        if phase is Phase.LOCKED:
+        if phase is Phase.LOCKED and not self.connection.tries_again:
             self.tray.notify(self.native("Internet blocked by the Kill Switch"))
         elif phase is Phase.CONNECTED:
             self.updates.on_connected()
@@ -180,7 +189,10 @@ class Application:
         try:
             if not self.ready:
                 return False
-            self.connection.connect(smart=smart or self.servers.selected is None)
+            if self.connection.phase is Phase.LOCKED and not smart:
+                self.connection.reconnect()
+            else:
+                self.connection.connect(smart=smart or self.servers.selected is None)
             return True
         except UserError as exc:
             self.tray.notify(str(exc))
@@ -189,10 +201,36 @@ class Application:
 
     def toggle_connection(self) -> None:
         """Keyboard shortcut."""
-        if self.connection.phase in (Phase.CONNECTED, Phase.CONNECTING):
-            self.connection.disconnect()
+        if self.settings.values.app_mode == "dns" and self.connection.phase is Phase.DISCONNECTED:
+            self.toggle_dns()
+        elif self.connection.phase in (Phase.CONNECTED, Phase.CONNECTING):
+            self._stop_connection()
         elif self.connection.phase in (Phase.DISCONNECTED, Phase.LOCKED):
             self._connect_from_tray(False)
+
+    def toggle_dns(self) -> None:
+        """Use the DNS of the last time, or bring the former one back."""
+
+        def job() -> None:
+            try:
+                if self.dns.active:
+                    self.dns.restore()
+                    self.tray.notify(self.native("Your former DNS is back"))
+                elif self.ready:
+                    name = self.dns.apply(self.settings.values.dns_choice)["name"]
+                    self.tray.notify(self.native("Windows now uses {name}", name=name))
+            except UserError as exc:
+                self.tray.notify(self.native(str(exc)))
+                self.show_window()
+
+        threading.Thread(target=job, name="toggle-dns", daemon=True).start()
+
+    def _stop_connection(self) -> None:
+        """An attempt behind the Kill Switch only stops. Opening the internet is a decision of its own."""
+        if self.connection.phase is Phase.CONNECTING:
+            self.connection.cancel()
+        else:
+            self.connection.disconnect()
 
     def _on_connection_change(self) -> None:
         self.publish_backups()
@@ -208,6 +246,8 @@ class Application:
                 if not self.journal.closing:
                     log.warning("The last session was not closed properly; Windows may still have VPN settings")
                 conflicts.stop_orphaned_core()
+            if self.dns.finish_leftovers():
+                self.events.toast("Your former DNS was restored. ZeroLeak could not do that when it was closed last time.", "info")
             self._ensure_baseline()
         except UserError as exc:
             log.error("Start-up: %s", exc)
@@ -232,7 +272,7 @@ class Application:
             wanted = True
         else:
             # After a crash the user decides, because connecting could be what caused it.
-            wanted = values.connect_on_start and (not self.journal.active or self.journal.closing)
+            wanted = values.connect_on_start and values.app_mode == "vpn" and (not self.journal.active or self.journal.closing)
             if wanted and not change:
                 self._wait_for_network()
         if self.connection.phase not in (Phase.DISCONNECTED, Phase.LOCKED):
@@ -276,14 +316,16 @@ class Application:
     def request_exit(self) -> None:
         """Really end the app. While the VPN is on it asks first, unless the user has already decided."""
         action = self.settings.values.close_action
-        if self.connection.phase is Phase.DISCONNECTED and not self.journal.active:
+        if self.connection.phase is Phase.DISCONNECTED and not self.journal.active and not self.dns.active:
             self._may_close = True
             self.window.destroy()
         elif action in ("close", "locked"):
             self.close_by(action)
+        elif self.connection.phase is Phase.DISCONNECTED and not self.journal.active and not self._api._is_page_alive():
+            self.request_close(keep_locked=False)  # only the DNS has to go back, which is no question
         elif self._api._is_page_alive():
             self.show_window()
-            self.events.publish("close_requested", self.connection.status())
+            self.events.publish("close_requested", {**self.connection.status(), "dns": self.dns.active})
         else:
             self._ask_natively()
 
@@ -318,6 +360,10 @@ class Application:
                 self.connection.shutdown(keep_locked=keep_locked)
             except Exception:
                 log.exception("Shutdown failed")
+            try:
+                self.dns.close()
+            except Exception:
+                log.exception("The former DNS was not restored")
             self._may_close = True
             self.window.destroy()
 
@@ -341,6 +387,10 @@ class Application:
                 connection.leave_for_shutdown(keep_locked=locked)
             except Exception:
                 log.exception("Windows was not restored before the shutdown")
+            try:
+                self.dns.leave_for_shutdown()
+            except Exception:
+                log.exception("The former DNS was not restored before the shutdown")
 
     # ------------------------------------------------------------------ another version
 
@@ -406,6 +456,7 @@ def _emergency_restore() -> int:
     conflicts.stop_orphaned_core()
     target = app.connection.default_restore_target() if app.journal.active else "first_run"
     report = app.connection.restore_now(target)
+    app.dns.close()
     message = app.native("Windows was restored to {state}.", state=report["label"])
     if report["errors"] or report["still_blocked"]:
         problem = app.native("Some settings could not be restored:\n{errors}", errors="\n".join(report["errors"][:8]))

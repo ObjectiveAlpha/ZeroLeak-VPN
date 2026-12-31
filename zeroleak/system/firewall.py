@@ -14,7 +14,8 @@ import ipaddress
 import logging
 import sys
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import psutil
@@ -35,6 +36,7 @@ _BOTH_WAYS = (CONNECT_V4, CONNECT_V6, ACCEPT_V4, ACCEPT_V6)
 # The filter with the highest matching weight decides.
 _ALWAYS, _TUNNEL, _NEEDED, _PORTS, _LOCAL_PROXY, _HOME, _REST = 15, 14, 13, 12, 11, 8, 0
 
+_LOOKUP_SLOTS = range(224, 232)
 _TUNNEL_SLOTS = range(232, 240)
 _SERVER_SLOTS = range(240, 256)
 _ADDRESSES_PER_FILTER = 100
@@ -47,6 +49,7 @@ _HOME_V4 = (*_PRIVATE_V4, "224.0.0.0/4", _BROADCAST)
 _HOME_V6 = (_LINK_LOCAL_V6, "fc00::/7", "ff02::/16", "ff05::/16")
 
 _DNS_PORTS = (53, 853)
+_LOOKUP_PORTS = (*_DNS_PORTS, 443)
 _NAME_PORTS = (137, 138, 5355)  # NetBIOS and LLMNR call names of websites into the local network
 _STUN_PORTS = (3478, 3479, 5349, 5350, 19302, 19303, 19304, 19305)
 
@@ -117,6 +120,16 @@ def _server_filters(server_ips: Iterable[str]) -> dict[int, Filter]:
             logins.append(Filter("IKEv2 login", layer, True, _NEEDED, (*ikev2, *part)))
             logins.append(Filter("IKEv2 data", layer, True, _NEEDED, (wfp.protocol(_ESP), *part)))
     return dict(zip(_SERVER_SLOTS, filters + logins, strict=False))
+
+
+def _lookup_filters(dns_servers: Iterable[str]) -> dict[int, Filter]:
+    """Only this app may ask these DNS servers. The DNS of Windows, and so every other program, stays closed."""
+    own, ports, filters = wfp.program(_own_exe()), [wfp.remote_port(port) for port in _LOOKUP_PORTS], []
+    addresses = [ipaddress.ip_address(ip) for ip in dict.fromkeys(dns_servers)]
+    for version, layer in ((4, CONNECT_V4), (6, CONNECT_V6)):
+        if group := [wfp.remote(str(ip)) for ip in addresses if ip.version == version]:
+            filters.append(Filter("Server lookup of this app", layer, True, _NEEDED, (own, *ports, *group)))
+    return dict(zip(_LOOKUP_SLOTS, filters, strict=False))
 
 
 def _tunnel_filters() -> dict[int, Filter]:
@@ -204,6 +217,16 @@ def revoke_tunnel() -> None:
 def allow_servers(server_ips: Iterable[str]) -> None:
     """While locked: this app may try these servers, to find one that answers."""
     _change(_SERVER_SLOTS, _server_filters(server_ips))
+
+
+@contextmanager
+def lookup_allowed(dns_servers: Iterable[str]) -> Iterator[None]:
+    """While locked: this app may look up its VPN servers, and only as long as that takes."""
+    _change(_LOOKUP_SLOTS, _lookup_filters(dns_servers))
+    try:
+        yield
+    finally:
+        _change(_LOOKUP_SLOTS, {})
 
 
 def unlock() -> list[str]:

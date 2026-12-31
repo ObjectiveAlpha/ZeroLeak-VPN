@@ -60,6 +60,7 @@
             h("section.panel",
               ZL.panelHead("protection", "Protection"),
               ZL.toggle("killswitch", "Kill Switch", "Blocks the internet whenever the tunnel is down, so nothing leaves unprotected. Devices at home, such as a printer, stay reachable."),
+              ZL.toggle("auto_reconnect", "Reconnect by itself while the internet is blocked", "ZeroLeak tries again every now and then. Until the VPN is back, only ZeroLeak itself may reach your servers."),
               ZL.toggle("strict_killswitch", "Strict Kill Switch", "Closes the home network too: printer, router page, shared folders and TV. For networks you do not trust, such as a hotel or a café."),
               ZL.toggle("anti_geo", "Use only the VPN's DNS", "All network adapters use the DNS inside the tunnel. Windows also stops asking other computers nearby for the addresses of websites."),
               ZL.toggle("webrtc_guard", "WebRTC guard", "Closes the ports that browsers use to find your real address, also when the Kill Switch is off. Calls through the VPN work.")),

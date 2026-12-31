@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import socket
 import threading
 import time
 from collections import namedtuple
@@ -22,9 +23,9 @@ import tests  # redirects all paths to a temporary folder
 from zeroleak import paths
 from zeroleak.constants import TUN_DNS, TUN_NAME
 from zeroleak.core import binaries
-from zeroleak.network import probes
-from zeroleak.services import connection, maintenance, recovery
-from zeroleak.system import browsers, conflicts, direct, firewall, identity, ikev2, registry, uplink, wfp
+from zeroleak.network import dns, leaks, probes
+from zeroleak.services import connection, dns_changer, maintenance, recovery
+from zeroleak.system import browsers, conflicts, direct, firewall, identity, ikev2, name_servers, registry, uplink, wfp
 from zeroleak.system import state as system_state
 from zeroleak.system.uplink import Uplink
 
@@ -142,6 +143,10 @@ class FakeWindows:
         self.history: list[str] = []  # everything that happened, in this order
         self.mistakes: list[str] = []  # changes of Windows that the journal did not know about
         self.dead_servers: set[str] = set()
+        self.router_v6 = ""  # a DNS server that the router announces over IPv6
+        self.silent_dns: set[str] = set()  # DNS servers that do not answer
+        self.useless_dns: set[str] = set()  # they answer this app, but Windows finds nothing with them
+        self.names: dict[str, str] = {}  # what the DNS servers of the internet know
         self.failing_steps: set[str] = set()
         self.shuts_down = False  # Windows starts no other program any more
         self.filter_error: OSError | None = None
@@ -240,8 +245,15 @@ class FakeWindows:
             return [(f"Pin DNS of {a['name']}", lambda a=a: a.update(static_v4=TUN_DNS)) for a in up]
         if name.startswith("DNS of"):
             wanted = {guid: ",".join(re.findall(r"'([^']+)'", servers)) for guid, servers in dns_plan.items()}
+
+
+            def give(adapter: dict[str, Any]) -> None:
+                servers = [server for server in wanted[adapter["guid"]].split(",") if server]
+                for key, colon in (("static_v4", False), ("static_v6", True)):
+                    adapter[key] = ",".join(server for server in servers if (":" in server) == colon)
+
             return [
-                (f"DNS of {a['name']}", lambda a=a: a.update(static_v4=wanted[a["guid"]]))
+                (f"DNS of {a['name']}", lambda a=a: give(a))
                 for a in self.state["adapters"]
                 if a["guid"] in wanted
             ]
@@ -275,10 +287,10 @@ class FakeWindows:
         self.note(step)
         self.state.update(values)
 
-    def _set_dns(self, guid: str, servers: str) -> None:
+    def _set_dns(self, guid: str, servers: str, *, version: int = 4) -> None:
         adapter = next(a for a in self.state["adapters"] if a["guid"] == guid)
         self._set(f"DNS of {adapter['name']}")
-        adapter["static_v4"] = servers
+        adapter[f"static_v{version}"] = servers
 
     def _set_formats(self, values: dict[str, str]) -> None:
         formats = {**self.state["formats"], **values}
@@ -329,13 +341,50 @@ class FakeWindows:
             raise ikev2.DialError("The IKEv2 server refused the user name or password.")
         self.dialed[name] = login
 
+    # ------------------------------------------------------------------ DNS
+
+    def _active_dns(self) -> list[name_servers.ActiveDns]:
+        return [
+            name_servers.ActiveDns(a["guid"], a["name"], *(tuple(filter(None, text.split(","))) for text in (
+                a["static_v4"] or a["dhcp_v4"], a["static_v6"] or self.router_v6)))
+            for a in self.state["adapters"] if a["status"] == "Up"
+        ]  # fmt: skip
+
+    def _ask(self, server: str, *_: Any) -> dns.Answer:
+        if server in self.silent_dns:
+            raise OSError("silent")
+        return dns.Answer(dns.OK, ("203.0.113.80",), 20)
+
+    def _dns_in_use(self) -> str:
+        return next((a.v4[0] for a in self._active_dns() if a.v4), "")
+
+    def _getaddrinfo(self, *_: Any, **__: Any) -> list[Any]:
+        if self._dns_in_use() in self.silent_dns | self.useless_dns | {"", TUN_DNS}:
+            raise socket.gaierror(11001, "getaddrinfo failed")
+        return []
+
     # ------------------------------------------------------------------ the internet
 
     def _alive(self, server: str) -> bool:
         return server not in self.dead_servers
 
+    def _gethostbyname(self, name: str) -> tuple[str, list[str], list[str]]:
+        """The DNS of Windows: behind the lock it only works through the tunnel."""
+        if name not in self.names or (self.locked and not self.tunnel_allowed):
+            raise socket.gaierror(11001, "getaddrinfo failed")
+        return name, [], [self.names[name]]
+
+    def _find_names(self, names: list[str], *_: Any) -> dict[str, list[str]]:
+        """The questions of this app itself."""
+        permits = [f for f in self.filters.values() if f.name == "Server lookup of this app"]
+        self.note("names asked")
+        if self.uplink is None or (self.locked and not permits):
+            return {}
+        return {name: [self.names[name]] for name in names if name in self.names}
+
     def _server_latency(self, entry: dict[str, Any], *_: Any, **__: Any) -> int:
-        return 40 + int(str(entry["server"]).rsplit(".", 1)[-1]) if self._alive(entry["server"]) else 0
+        address = (probes.resolver.known(entry["server"]) or [""])[0]
+        return 40 + int(address.rsplit(".", 1)[-1]) if address and self._alive(address) else 0
 
     def _tunnel_alive(self, *_: Any) -> bool:
         return any(core.delay() for core in self.cores)
@@ -360,7 +409,7 @@ class FakeWindows:
         def patch(target: Any, name: str, value: Any) -> None:
             self._patches.append(mock.patch.object(target, name, value))
 
-        for module in (firewall, identity, maintenance, recovery, system_state):
+        for module in (firewall, identity, maintenance, name_servers, recovery, system_state):
             patch(module, "powershell_steps", self.run_script)
         patch(direct, "set_dns", self._set_dns)
         patch(direct, "set_time_zone", lambda name: self._set("Time zone", timezone=name))
@@ -386,8 +435,14 @@ class FakeWindows:
         patch(binaries, "core_version", lambda: (1, 14))
         patch(connection, "CoreEngine", self._new_core)
         patch(browsers, "plan", list)
+        patch(socket, "gethostbyname_ex", self._gethostbyname)
+        patch(dns, "find", self._find_names)
+        patch(dns, "ask", self._ask)
+        patch(name_servers, "read_active", self._active_dns)
+        patch(leaks, "who_answers", lambda: {"ip": self._dns_in_use(), "info": f"Operator of {self._dns_in_use()}"})
+        patch(dns_changer, "socket", mock.Mock(getaddrinfo=self._getaddrinfo))
         patch(probes, "server_latency", self._server_latency)
-        patch(probes, "server_speed", lambda entry, **_: {"ok": self._alive(entry["server"]), "error": "", "kbps": 500.0, "elapsed_ms": 200})
+        patch(probes, "server_speed", lambda entry, **_: {"ok": bool(self._server_latency(entry)), "error": "", "kbps": 500.0, "elapsed_ms": 200})
         patch(probes, "outbound_works", lambda outbound, *_: 120 if self._alive(address_in(outbound)) else 0)
         patch(probes, "tunnel_alive", self._tunnel_alive)
         patch(probes, "exit_through", lambda *_: dict(self.exit))

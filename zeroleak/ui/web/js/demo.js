@@ -14,9 +14,9 @@ ZL.demoBackend = () => {
     ["Turkey 1", "Shadowsocks", "tr1.example.net", 8388, 0, 0], ["Office proxy", "SOCKS5", "192.0.2.10", 1080, 41, -1], ["Sweden XHTTP", "VLESS", "se1.example.net", 443, -1, -1],
   ].map(([name, protocol, server, port, ping, kbps], index) => ({ id: `s${index}`, name, protocol, server, port, ping, kbps, from_subscription: index < 4, testing_ping: false, testing_speed: false, problem: "", needs: name.includes("XHTTP") ? "xray" : "", ...[{ country: "Germany", lat: 50.1, lon: 8.7 }, { country: "Finland", lat: 60.2, lon: 24.9 }, { country: "Netherlands", lat: 52.4, lon: 4.9 }, { country: "France", lat: 48.9, lon: 2.4 }, { country: "Türkiye", lat: 41, lon: 29 }, { country: "", lat: null, lon: null }, { country: "", lat: null, lon: null }][index] }));
   const servers = { items, selected: "s0", has_subscription: true, batch: [], notes: ["⏳ 257.4/500GB  📅 90 days"] };
-  const status = { phase: "disconnected", detail: "", active_id: "", active_label: "", connected_seconds: 0, firewall_locked: false, session_open: false, routes_changed: false, exit: {} };
+  const status = { phase: "disconnected", detail: "", active_id: "", active_label: "", connected_seconds: 0, firewall_locked: false, session_open: false, routes_changed: false, from_lock: false, retry_in: 0, exit: {} };
   const settings = {
-    auto_failover: true, tls_fragment: true, mux_enabled: false, smart_iran_bypass: true, killswitch: true, anti_geo: true, webrtc_guard: true, keepalive_mtu: true,
+    app_mode: "vpn", dns_choice: "cloudflare", auto_reconnect: true, auto_failover: true, tls_fragment: true, mux_enabled: false, smart_iran_bypass: true, killswitch: true, anti_geo: true, webrtc_guard: true, keepalive_mtu: true,
     full_os_spoof: true, split_safety_lock: true, strict_killswitch: false, restore_policy: "ask", theme: "system", language: "en", mode: "daily", auto_tune: true, smart_goal: "balanced", adblock: true, adblock_exceptions: ["example.com"], keep_awake: "connected", keep_display_on: false, close_action: "ask", block_shutdown: true, start_with_windows: false, connect_on_start: false, hotkey: true, font: "mix", guardian: false, auto_update: true,
     custom_bypass_domains: ["digikala.com"], custom_bypass_ips: ["185.143.232.0/22"], custom_bypass_counts: { "digikala.com": 18 }, split_direct_apps: ["C:\\Program Files\\Example\\backup.exe"],
     home: { confirmed: true, timezone: "Iran Standard Time", geo_id: 116, geo_name: "Iran", culture: "fa-IR", dns_mode: "auto", dns_servers: [], location_service: true },
@@ -108,9 +108,32 @@ ZL.demoBackend = () => {
 
   const refuse = (error, code) => { throw Object.assign(new Error(error), { code }); };
   const core = { ready: true, xray_ready: false, cronet_ready: true, folder: "", releases_url: "", xray_url: "" };
+  const dns = { active: null, hidden: [], items: [
+    ["own-1", "Office", "own", "10.0.0.53"], ["google", "Google", "standard", "8.8.8.8 8.8.4.4 2001:4860:4860::8888"], ["cloudflare", "Cloudflare", "standard", "1.1.1.1 1.0.0.1 2606:4700:4700::1111"],
+    ["opendns", "OpenDNS", "standard", "208.67.222.222 208.67.220.220"], ["shecan", "Shecan", "standard", "178.22.122.100 185.51.200.2"], ["quad9", "Quad9", "secure", "9.9.9.9 149.112.112.112"],
+    ["adguard", "AdGuard", "secure", "94.140.14.14 94.140.15.15"], ["cloudflare-family", "Cloudflare Family", "family", "1.1.1.3 1.0.0.3"],
+  ].map(([id, name, group, servers]) => ({ id, name, group, servers: servers.split(" ") })) };
+  const dnsView = () => ({ items: dns.items.filter((d) => !dns.hidden.includes(d.id)), hidden: dns.hidden.length, active: dns.active, changed_by_others: false, adapters: dns.active ? [{ name: "Wi-Fi", former: "", own: false }] : [] });
+  const dnsResult = () => ({ name: dns.active.name, ms: 24, adapters: [{ name: "Wi-Fi", servers: dns.active.servers.join(", ") }], others: [], operator: `Germany - ${dns.active.name}`, redirected: false });
   const commands = {
+    "dns.apply": async ({ id }) => {
+      const item = dns.items.find((d) => d.id === id);
+      await job("dns_change", [["dns_try", `${item.servers[0]}: 24 ms`], ["dns_before", "Wi-Fi: 192.168.1.1"], ["dns_set", item.name], ["dns_read", `Wi-Fi: ${item.servers.join(", ")}`], ["dns_lookup", "31 ms"], ["dns_seen", `Germany - ${item.name}`]]);
+      dns.active = item;
+      settings.dns_choice = id;
+      publish("dns", dnsView());
+      return dnsResult();
+    },
+    "dns.check": async () => { await job("dns_check", [["dns_try", "24 ms"], ["dns_read", `Wi-Fi: ${dns.active.servers.join(", ")}`], ["dns_lookup", "31 ms"], ["dns_seen", `Germany - ${dns.active.name}`]]); return dnsResult(); },
+    "dns.restore": async () => { await job("dns_back", [["dns_former", "Wi-Fi"], ["dns_read_former", "Wi-Fi: 192.168.1.1"], ["dns_lookup", "18 ms"]]); dns.active = null; publish("dns", dnsView()); return { adapters: [{ name: "Wi-Fi", servers: "192.168.1.1" }], works: true }; },
+    "dns.test": async () => { for (const [index, item] of dnsView().items.entries()) { await wait(150); publish("dns_tested", { id: item.id, ms: item.group === "own" ? 0 : 12 + ((index * 37) % 90) }); } await wait(200); return dnsView().items.length - 1; },
+    "dns.add": ({ name, servers }) => { dns.items.unshift({ id: `own-${Date.now()}`, name: name || servers, group: "own", servers: servers.split(/[\s,]+/) }); publish("dns", dnsView()); },
+    "dns.delete": ({ id }) => { dns.hidden.push(id); publish("dns", dnsView()); },
+    "dns.bring_back": () => { dns.hidden = []; publish("dns", dnsView()); },
+    "connection.reconnect": () => { connect(servers.selected); },
+    "connection.cancel": () => { disconnect(); },
     bootstrap: () => ({
-      cursor, app: { name: "ZeroLeak VPN", version: "1.1.0" }, status: { ...status }, servers, settings, usage, backups, capture, conflict: "", ready: true, first_run: false, steps, modes: modes(), guardian, update, matrix, blocked, sites, tray: true,
+      cursor, app: { name: "ZeroLeak VPN", version: "1.1.0" }, status: { ...status }, servers, settings: { ...settings }, dns: dnsView(), usage, backups, capture, conflict: "", ready: true, first_run: false, steps, modes: modes(), guardian, update, matrix, blocked, sites, tray: true,
       toasts: [],
       privacy: { score: 0, checks: [
         ["Exit address", 20, false, "The VPN is off, so websites see your real address."], ["Kill Switch", 20, false, "Traffic can leave without the VPN."], ["DNS", 15, false, "Adapters use 192.168.1.1."],

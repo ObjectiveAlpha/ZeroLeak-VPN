@@ -15,7 +15,7 @@
       { terms: [
         ["Green", "You are connected, and everything goes through the tunnel."],
         ["Amber", "You are online without a VPN, or the app is connecting or disconnecting."],
-        ["Red", "The internet is blocked on purpose so nothing leaks. \"Restore my internet\" opens it."] ] },
+        ["Red", "The internet is blocked on purpose so nothing leaks. \"Reconnect\" brings the VPN back while everything else stays blocked, and \"Restore my internet\" opens it without the VPN."] ] },
       { tip: "Every box has a question mark at the top. It explains this part in simple words, with an example." },
       { go: ["home", "Go to Home"] },
     ] },
@@ -119,9 +119,15 @@
     { id: "repair", title: "When something does not work", level: "Intermediate", blocks: [
       "Do this first: Repair page, \"Find the problem\". The app tests everything from the network adapter to DNS and server, and shows the most likely cause with a button to fix it.",
       { h: "The internet stays blocked" },
-      { steps: [ "Press \"Restore my internet\" on the home page.", "Did not help? Repair page, \"Find the problem\", then the button that fixes everything.", "The app does not open? Run EMERGENCY_RESTORE.bat in the app folder. With the exe version, run the exe with the option --restore.", "Restart Windows once afterwards." ] },
+      { steps: [ "Press \"Reconnect\" on the home page. Only ZeroLeak goes online for it, and the rest follows when the VPN is back.", "To go online without the VPN, press \"Restore my internet\".", "Did not help? Repair page, \"Find the problem\", then the button that fixes everything.", "The app does not open? Run EMERGENCY_RESTORE.bat in the app folder. With the exe version, run the exe with the option --restore.", "Restart Windows once afterwards." ] },
       { tip: "To get help: Logs page, \"Export logs\". Passwords and links are removed from the file." },
       { go: ["repair", "Go to Repair"] },
+    ] },
+    { id: "dnschanger", title: "Change only the DNS", level: "Basic", blocks: [
+      "At the top of the menu you can switch between \"VPN\" and \"DNS\". In the DNS mode there is no tunnel: Windows only asks another server for the addresses of websites. Your own address and your speed stay the same.",
+      { steps: [ "Choose \"DNS\" at the top of the menu.", "\"Find the fastest\" asks every server and sorts the list by answer time.", "Press \"Use\" next to a DNS. ZeroLeak saves your former DNS, sets the new one, and then reads everything from Windows again.", "\"Restore my former DNS\" brings back what you had. Closing the app does the same." ] },
+      { terms: [ ["Blocks dangerous sites", "These servers do not give out the addresses of known malware and phishing websites."], ["For families", "These block websites for adults as well."], ["Add DNS", "For a server of your own, with up to four addresses. The cross in a row deletes an entry, also one of the original list."] ] },
+      { tip: "A DNS does not hide you and encrypts nothing. If websites stay blocked with every DNS, use the VPN." },
     ] },
     { id: "updates", title: "Updates, and the way back to an earlier version", level: "Intermediate", blocks: [
       "ZeroLeak looks for a new version on GitHub when it starts, and then every six hours. A new version is downloaded in the background, tested on your computer, and installed the next time you open ZeroLeak. If you do not want this, turn off \"Install new versions automatically\" in Settings.",
@@ -176,7 +182,7 @@
     { id: "killswitch", title: "Kill Switch: what if the tunnel breaks?", blocks: [
       "Most people are exposed in the few seconds after a VPN breaks, before they notice. Messengers reconnect at once, this time with the real address.",
       { figure: "killswitch" },
-      "The Kill Switch does not wait for the break. From the moment you connect, Windows lets only the tunnel reach the internet. So nothing leaves when the VPN breaks, and the lock stays even if ZeroLeak itself is closed. Devices in your home network, such as a printer, stay reachable. The settings of the Windows firewall and the permissions of other programs are not touched." ] },
+      "The Kill Switch does not wait for the break. From the moment you connect, Windows lets only the tunnel reach the internet. So nothing leaves when the VPN breaks, and the lock stays even if ZeroLeak itself is closed. When ZeroLeak reconnects, it opens a gap only for itself and your server. Devices in your home network, such as a printer, stay reachable. The settings of the Windows firewall and the permissions of other programs are not touched." ] },
     { id: "dns", title: "How is DNS closed?", blocks: [
       "Before any website opens, the computer asks where the name is. If that question leaves outside the tunnel, your provider knows all your websites. This is a DNS leak.",
       { figure: "dns" },
@@ -186,7 +192,7 @@
     { id: "doors", title: "The side doors", blocks: [ "Besides the normal way, Windows and browsers have others to reach the internet, and some of them can pass beside a VPN. The app closes each one separately.", { figure: "doors" } ] },
     { id: "identity", title: "Why do clock and region matter?", blocks: [ "Any website can read your clock and language without asking. If the IP says Germany and the clock says Tehran, it knows that you use a VPN.", { figure: "identity" }, "So the app matches clock and region to the server's country. Everything returns when you disconnect." ] },
     { id: "strict", title: "The strictest mode, step by step", blocks: [ "When you connect with Guardian, this happens in this order:", { figure: "strict" }, "The server is tested before the Kill Switch closes, so a broken server does not cut your internet for nothing. Only ZeroLeak talks to the server in this test, and nothing from your programs has passed it yet." ] },
-    { id: "drop", title: "When the server breaks", blocks: [ { figure: "drop" }, "Programs simply wait. If no server answers, the line turns red and the internet stays closed until you decide." ] },
+    { id: "drop", title: "When the server breaks", blocks: [ { figure: "drop" }, "Programs simply wait. If no server answers, the line turns red and the internet stays closed. ZeroLeak tries again after 10 seconds, then less often, up to once a minute. You can also press \"Reconnect\" or choose another server." ] },
     { id: "direct", title: "How can a website be direct while the VPN stays on?", blocks: [
       "The tunnel decides for every connection separately. Your list is a file that the VPN engine watches.",
       { figure: "direct" },
@@ -220,7 +226,7 @@
       ["\"The server works, but Windows does not use the tunnel\"", "Another network program is in the way: a VPN, an antivirus with its own firewall, or virtual machine software. Close it, or restart Windows."],
       ["\"Windows did not create the virtual network adapter in time\"", "Connect once more. If it happens again, restart Windows. This is common after a Windows update."],
       ["\"The Kill Switch could not be enabled\"", "Usually the Windows service Base Filtering Engine is off, or an antivirus blocks it. Search for services.msc in Windows and start this service. The app does not connect without this lock, because the connection would not be safe."],
-      ["\"… cannot be looked up while the Kill Switch blocks the internet\"", "The internet is locked and this server has not been seen before. Press \"Restore my internet\" first, then connect."],
+      ["\"The address of … could not be found\"", "ZeroLeak asked several DNS servers for the address of your VPN server and got none. Check whether the internet works at all. If it does, the name in the link is wrong or no longer exists, so choose another server."],
       ["\"The core rejected this server's configuration\"", "The link is incomplete or uses a feature the core does not have. Copy the whole link again. If that does not help, ask your provider for another server.", "servers"],
       ["\"Guardian refuses this server\"", "It has no encryption, a weak cipher, or its certificate is not checked. Choose another server or use the mode \"Maximum privacy\"."],
       ["Guardian says the server comes out in my own country", "Some servers send traffic out inside the country. Websites would still see your country, so Guardian refuses. You need another server."],
@@ -244,6 +250,7 @@
       ["Why does Google still show my country?", "Google uses the history of your account, cookies and phones on the same server, not only the IP. Try a private window without signing in."],
       ["A website keeps asking for captchas", "Many people use the address of this server. Your protection is fine. Try another server."],
       ["Video calls do not connect", "With Guardian, the browser keeps some ways for calls closed so that your address does not leak. Use another mode, for example \"Work\", and restart the browser. If calls fail in other modes too, change the server, because some servers do not pass them."],
+      ["I changed the DNS, but a blocked website still does not open", "Many providers block by more than DNS, and some answer in place of the server you chose. ZeroLeak tells you after the change if it looks like that. Use the VPN for these websites."],
       ["My printer or a shared folder does not work", "If \"Strict Kill Switch\" is on, turn it off and connect again, because it closes the home network too. If it is off, use the IP address of the device instead of its name, such as 192.168.1.20. While the VPN is connected, Windows does not find some devices by name."],
       ["A website broke after I turned on ad blocking", "Add its address to \"Never block\". It works at once.", "block"],
       ["Does my phone use this VPN too?", "No. Only programs on this computer are protected."],
@@ -260,7 +267,7 @@
       ["What can the owner of the server see?", "Your real address, the time, the amount of data and the websites you connect to. Not the content of https websites."],
     ] },
     { title: "Windows and the app", items: [
-      ["No internet after closing the app", "The Kill Switch is still on. Open the app and press \"Restore my internet\". If it does not open, run EMERGENCY_RESTORE.bat.", "repair"],
+      ["No internet after closing the app", "The Kill Switch is still on. Open the app and press \"Reconnect\" for the VPN or \"Restore my internet\" to go online without it. If it does not open, run EMERGENCY_RESTORE.bat.", "repair"],
       ["The Windows clock is still wrong", "Repair page, \"Find the problem\", then \"Restore the time zone\". Set your default location in Settings if you have not done so.", "repair"],
       ["Why does my clock change with the VPN?", "So websites see no contradiction between clock and country. Turn off \"Match Windows to the VPN location\" or use the mode Work if it bothers you.", "privacy"],
       ["The app says that settings have changed and the tunnel has to be reloaded", "Some switches only work when the tunnel is built. Press \"Reload tunnel\". It takes a few seconds and the Kill Switch stays on. Direct websites usually do not need this."],

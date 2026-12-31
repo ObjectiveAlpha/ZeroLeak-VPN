@@ -98,6 +98,7 @@ class Api:
             "blocked": app.blocker.view(),
             "sites": sites.catalog(app.settings.values.custom_sites),
             "tray": app.tray.running,
+            "dns": app.dns.view(),
             "usage": app.usage.public(),
             "backups": app.backups.summaries(),
             "privacy": app.privacy.last,
@@ -171,6 +172,15 @@ class Api:
         self._require_ready()
         self._app.connection.connect(smart=True)
 
+    @command("connection.reconnect")
+    def _reconnect(self, _: Payload) -> None:
+        self._require_ready()
+        self._app.connection.reconnect()
+
+    @command("connection.cancel")
+    def _cancel(self, _: Payload) -> None:
+        self._app.connection.cancel()
+
     @command("connection.disconnect")
     def _disconnect(self, data: Payload) -> None:
         target = str(data.get("target") or "")
@@ -190,6 +200,37 @@ class Api:
     @command("connection.reset_all")
     def _reset_connections(self, _: Payload) -> None:
         self._app.connection.close_connections()
+
+    # ------------------------------------------------------------------ the DNS changer
+
+    @command("dns.apply")
+    def _dns_apply(self, data: Payload) -> dict[str, Any]:
+        self._require_ready()
+        return self._app.dns.apply(str(data.get("id") or ""))
+
+    @command("dns.restore")
+    def _dns_restore(self, _: Payload) -> dict[str, Any]:
+        return self._app.dns.restore()
+
+    @command("dns.check")
+    def _dns_check(self, _: Payload) -> dict[str, Any]:
+        return self._app.dns.check()
+
+    @command("dns.test")
+    def _dns_test(self, _: Payload) -> int:
+        return self._app.dns.test()
+
+    @command("dns.add")
+    def _dns_add(self, data: Payload) -> str:
+        return self._app.dns.add(str(data.get("name") or ""), str(data.get("servers") or ""))
+
+    @command("dns.delete")
+    def _dns_delete(self, data: Payload) -> None:
+        self._app.dns.delete(str(data.get("id") or ""))
+
+    @command("dns.bring_back")
+    def _dns_bring_back(self, _: Payload) -> None:
+        self._app.dns.bring_back()
 
     # ------------------------------------------------------------------ tests
 
